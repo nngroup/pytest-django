@@ -184,15 +184,23 @@ def django_db_setup(
     """Top level fixture to ensure test databases are available"""
     from django.test.utils import setup_databases, teardown_databases
 
+    print(f"*** django_db_setup(): BEGIN")
+
     setup_databases_args = {}
+    teardown_databases_args = {}
+    keepdb_arg = {"keepdb": True}
 
     if not django_db_use_migrations:
         _disable_migrations()
 
-    if django_db_keepdb and not django_db_createdb:
-        setup_databases_args["keepdb"] = True
+    if django_db_keepdb:
+        teardown_databases_args.update(keepdb_arg)
+        if not django_db_createdb:
+            setup_databases_args.update(keepdb_arg)
 
     aliases, serialized_aliases = _get_databases_for_setup(request.session.items)
+
+    print(f"*** setup_databases_args: {setup_databases_args}")
 
     with django_db_blocker.unblock():
         db_cfg = setup_databases(
@@ -203,17 +211,31 @@ def django_db_setup(
             **setup_databases_args,
         )
 
+    print(f"*** django_db_setup(): YIELD")
+
     yield
 
-    if not django_db_keepdb:
-        with django_db_blocker.unblock():
-            try:
-                teardown_databases(db_cfg, verbosity=request.config.option.verbose)
-            except Exception as exc:  # noqa: BLE001
-                request.node.warn(
-                    pytest.PytestWarning(f"Error when trying to teardown test databases: {exc!r}")
-                )
+    print(f"*** django_db_setup(): BACK")
 
+    # As counterintuitive as it may sound, if we want to keep the test
+    # database, we must execute Django's `teardown_databases` with
+    # `keepdb=True`.
+
+    print(f"*** teardown_databases_args: {teardown_databases_args}")
+
+    with django_db_blocker.unblock():
+        try:
+            teardown_databases(
+                db_cfg,
+                verbosity=request.config.option.verbose,
+                **teardown_databases_args,
+            )
+        except Exception as exc:  # noqa: BLE001
+            request.node.warn(
+                pytest.PytestWarning(f"Error during test database teardown phase: {exc!r}")
+            )
+
+    print(f"*** django_db_setup(): END")
 
 @pytest.fixture()
 def _django_db_helper(
